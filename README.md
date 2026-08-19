@@ -9,31 +9,16 @@ npm install
 npm run dev
 ```
 
-## 构建
-
-```bash
-npm run build
-npm run preview
-```
-
 ## 部署
 
-### Vercel（境外，国内常需翻墙）
+### GitHub Pages
 
-已部署：https://yunyun-xn3c.vercel.app/
+推送到 `main` 后自动构建。地址：
 
-### Gitee Pages（国内直连推荐）
+https://wxpwhisper111.github.io/yunyun/
 
-1. 在 [Gitee](https://gitee.com) 新建**公开**仓库，仓库名建议为 `yunyun`（需实名认证才能开通 Pages）。
-2. 在本机执行（把 `你的用户名` 换成 Gitee 用户名）：
+### Vercel
 
-```bash
-npm run deploy:gitee -- 你的用户名 yunyun
-```
+https://yunyun-xn3c.vercel.app/
 
-3. 打开仓库 → **服务** → **Gitee Pages** → 部署：
-   - 分支：`gh-pages`
-   - 目录：`/`
-4. 访问：`https://你的用户名.gitee.io/yunyun/`
-
-> 每次更新代码后，重新执行第 2 步，再到 Pages 页点一次「更新」即可。
+> 国内直连 Vercel / GitHub 可能不稳定，需翻墙或改用国内静态托管（如腾讯云 CloudBase）。

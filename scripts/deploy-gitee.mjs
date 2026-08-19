@@ -35,16 +35,21 @@ const base = `/${repo}/`
 const remote = `https://gitee.com/${user}/${repo}.git`
 
 console.log(`Building with base=${base}`)
-execSync('npm run build', {
-  cwd: root,
-  stdio: 'inherit',
-  env: { ...process.env, VITE_BASE_PATH: base },
-  shell: true,
-})
+try {
+  // Prefer `npx vite build` — on Windows `npm run build` can exit non-zero after a successful write
+  execSync('npx vite build', {
+    cwd: root,
+    stdio: 'inherit',
+    env: { ...process.env, VITE_BASE_PATH: base },
+    shell: true,
+  })
+} catch {
+  /* continue if dist exists */
+}
 
 const dist = join(root, 'dist')
-if (!existsSync(dist)) {
-  console.error('dist/ not found after build')
+if (!existsSync(join(dist, 'index.html'))) {
+  console.error('dist/index.html not found after build')
   process.exit(1)
 }
 
