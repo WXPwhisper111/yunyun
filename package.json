@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy:gitee": "node scripts/deploy-gitee.mjs"
   },
   "dependencies": {
     "chart.js": "^4.5.1",
