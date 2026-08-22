@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { CANTEEN_OPTIONS } from '../../data/content'
+import { evaluateMeal } from '../../lib/evaluateMeal'
 import { SHIFTS } from '../../data/shifts'
 import BottomSheet from '../ui/BottomSheet'
 
@@ -39,7 +40,31 @@ function hasAny(set, keys) {
   return keys.some((k) => set.has(k))
 }
 
-export default function CanteenSheet({ open, onClose, shiftIdx }) {
+function labelForValue(options, v) {
+  return options.find((o) => o.v === v)?.label || v
+}
+
+function formatSet(set, options) {
+  return [...set].map((v) => labelForValue(options, v)).join(' / ')
+}
+
+/** 把自定义食物并入食堂选项 */
+export function mergeCanteenOptions(customFoods = []) {
+  const base = {
+    staple: [...CANTEEN_OPTIONS.staple],
+    protein: [...CANTEEN_OPTIONS.protein],
+    veggie: [...CANTEEN_OPTIONS.veggie],
+    extra: [...CANTEEN_OPTIONS.extra],
+  }
+  customFoods.forEach((f) => {
+    const cat = f.category || 'staple'
+    if (!base[cat]) return
+    base[cat].push({ v: `custom:${f.id}`, label: f.name, custom: true, gi: f.gi })
+  })
+  return base
+}
+
+export default function CanteenSheet({ open, onClose, shiftIdx, customFoods = [] }) {
   const [staple, setStaple] = useState(() => new Set())
   const [protein, setProtein] = useState(() => new Set())
   const [veggie, setVeggie] = useState(() => new Set())
@@ -47,6 +72,7 @@ export default function CanteenSheet({ open, onClose, shiftIdx }) {
   const [result, setResult] = useState(null)
 
   const shift = SHIFTS[shiftIdx] || SHIFTS[0]
+  const options = mergeCanteenOptions(customFoods)
 
   const build = () => {
     if (!staple.size && !protein.size && !veggie.size && !extra.size) {
@@ -122,23 +148,26 @@ export default function CanteenSheet({ open, onClose, shiftIdx }) {
       tips.push('水果/酸奶适合留到班中加餐，正餐先吃肉菜主食。')
     }
 
+    const evalResult = evaluateMeal({ staple, protein, veggie, extra }, shift, customFoods)
+
     setResult({
       empty: false,
       staple: staple.size
-        ? `${[...staple].join(' / ')} · ${stapleAmt}`
+        ? `${formatSet(staple, options.staple)} · ${stapleAmt}`
         : hasAny(extra, ['饺子/烧麦', '炒饭/盖饭'])
           ? '主食已在加选里，正餐少重复打饭'
           : '没主食也行，肉菜多一点',
       protein: protein.size
-        ? `${[...protein].join(' / ')} · ${proteinAmt}`
+        ? `${formatSet(protein, options.protein)} · ${proteinAmt}`
         : '找找蛋、豆腐、肉丝或卤味',
       veggie: veggie.size
-        ? `${[...veggie].join(' / ')} · 约两拳头`
+        ? `${formatSet(veggie, options.veggie)} · 约两拳头`
         : '有绿叶菜或菌菇就拿，垫肚子',
-      extra: extra.size ? [...extra].join(' / ') : null,
+      extra: extra.size ? formatSet(extra, options.extra) : null,
       tips,
       closing,
       shiftLabel: shift.label,
+      evaluation: evalResult,
     })
   }
 
@@ -154,25 +183,25 @@ export default function CanteenSheet({ open, onClose, shiftIdx }) {
       </p>
       <ChipGroup
         label="主食"
-        options={CANTEEN_OPTIONS.staple}
+        options={options.staple}
         selected={staple}
         onToggle={(v) => setStaple((s) => toggleInSet(s, v))}
       />
       <ChipGroup
         label="蛋白质"
-        options={CANTEEN_OPTIONS.protein}
+        options={options.protein}
         selected={protein}
         onToggle={(v) => setProtein((s) => toggleInSet(s, v))}
       />
       <ChipGroup
         label="蔬菜 / 汤"
-        options={CANTEEN_OPTIONS.veggie}
+        options={options.veggie}
         selected={veggie}
         onToggle={(v) => setVeggie((s) => toggleInSet(s, v))}
       />
       <ChipGroup
         label="加选（有再点）"
-        options={CANTEEN_OPTIONS.extra}
+        options={options.extra}
         selected={extra}
         onToggle={(v) => setExtra((s) => toggleInSet(s, v))}
       />
@@ -192,6 +221,14 @@ export default function CanteenSheet({ open, onClose, shiftIdx }) {
           ) : (
             <>
               <p className="mb-2 font-semibold">云云 · {result.shiftLabel}</p>
+              <p className="mb-2 rounded-xl bg-white/60 px-3 py-2 text-sm font-medium text-emerald-900">
+                {result.evaluation.summary}
+                {result.evaluation.maxGi && (
+                  <span className="ml-2 text-xs font-normal text-emerald-700">
+                    主食 GI 约 {result.evaluation.maxGi}
+                  </span>
+                )}
+              </p>
               <p>🍚 {result.staple}</p>
               <p className="mt-1">🥩 {result.protein}</p>
               <p className="mt-1">🥬 {result.veggie}</p>

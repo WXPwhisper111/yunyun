@@ -6,7 +6,7 @@ function MealCard({ node, done, onToggle }) {
   const plan = node.plans[planIdx] || node.plans[0]
 
   return (
-    <article className="rounded-2xl bg-white px-4 py-3.5 ring-1 ring-line/70">
+    <article className="rounded-2xl bg-white px-4 py-3.5 ring-1 ring-line/70 transition hover:ring-brand/20">
       <div className="mb-2.5 flex items-baseline justify-between gap-2">
         <div>
           <p className="text-[11px] font-medium text-brand">

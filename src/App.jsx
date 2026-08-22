@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import AppShell from './components/layout/AppShell'
 import TodayTab from './components/today/TodayTab'
-import ToolsTab from './components/tools/ToolsTab'
+import IntelTab from './components/intel/IntelTab'
 import ProfileTab from './components/profile/ProfileTab'
 import { useAppData } from './hooks/useAppData'
 
@@ -60,11 +60,16 @@ export default function App() {
     data,
     level,
     checkedInToday,
+    syncState,
     setShift,
     toggleMeal,
     confirmCheckin,
     addWeight,
+    addWaist,
+    updateProfile,
     dismissWelcome,
+    addCustomFood,
+    removeCustomFood,
     mealKey,
   } = useAppData()
 
@@ -80,15 +85,29 @@ export default function App() {
             onShift={setShift}
             onToggleMeal={toggleMeal}
             showFab
-            onCheckinConfirm={() => {
-              const up = confirmCheckin()
+            onCheckinConfirm={(entry) => {
+              const up = confirmCheckin(entry)
               if (up) setLevelUp(up)
             }}
           />
         )}
-        {tab === 'tools' && <ToolsTab shiftIdx={data.lastShift || 0} />}
+        {tab === 'intel' && (
+          <IntelTab
+            shiftIdx={data.lastShift || 0}
+            customFoods={data.customFoods || []}
+            onAddFood={addCustomFood}
+            onRemoveFood={removeCustomFood}
+          />
+        )}
         {tab === 'profile' && (
-          <ProfileTab data={data} level={level} onAddWeight={addWeight} />
+          <ProfileTab
+            data={data}
+            level={level}
+            syncState={syncState}
+            onAddWeight={addWeight}
+            onAddWaist={addWaist}
+            onUpdateProfile={updateProfile}
+          />
         )}
       </AppShell>
 

@@ -12,7 +12,7 @@ import { useMemo, useState } from 'react'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
-export default function WeightPanel({ weights, onAdd }) {
+export default function WeightPanel({ weights, profile, onAdd }) {
   const [value, setValue] = useState('')
 
   const sorted = useMemo(
@@ -20,30 +20,59 @@ export default function WeightPanel({ weights, onAdd }) {
     [weights],
   )
 
+  const target = profile?.targetWeight
+  const start = profile?.startWeight
+
   const insight = useMemo(() => {
-    if (sorted.length < 2) return '建议周日早称一次。看趋势，不看单日水肿。'
-    const first = sorted[0].value
+    if (sorted.length < 2) {
+      if (target) return `目标 ${target} kg。建议周日早称一次，看趋势不看单日。`
+      return '建议周日早称一次。看趋势，不看单日水肿。'
+    }
+    const first = start || sorted[0].value
     const last = sorted[sorted.length - 1].value
     const diff = last - first
     const abs = Math.abs(diff).toFixed(1)
-    if (Math.abs(diff) < 0.3) return `${first} → ${last} kg，几乎持平。稳住就好。`
-    if (diff < 0) return `${first} → ${last} kg，约轻 ${abs} kg。继续按班次吃。`
-    return `相对起点约 +${abs} kg。先排除大夜/生理期水肿。`
-  }, [sorted])
+    let base
+    if (Math.abs(diff) < 0.3) base = `${first} → ${last} kg，几乎持平。稳住就好。`
+    else if (diff < 0) base = `${first} → ${last} kg，约轻 ${abs} kg。继续按班次吃。`
+    else base = `相对起点约 +${abs} kg。先排除大夜/生理期水肿。`
+    if (target) {
+      const toGo = (last - target).toFixed(1)
+      if (last > target) return `${base} 距目标还差约 ${toGo} kg。`
+      if (last <= target) return `${base} 已到/低于目标 ${target} kg，维持节奏。`
+    }
+    return base
+  }, [sorted, target, start])
+
+  const datasets = [
+    {
+      label: '体重',
+      data: sorted.map((w) => w.value),
+      borderColor: '#6d28d9',
+      backgroundColor: 'rgba(109,40,217,0.08)',
+      fill: true,
+      tension: 0.35,
+      pointRadius: 3,
+      borderWidth: 2,
+    },
+  ]
+
+  if (target && sorted.length) {
+    datasets.push({
+      label: '目标',
+      data: sorted.map(() => target),
+      borderColor: '#f59e0b',
+      borderDash: [4, 4],
+      pointRadius: 0,
+      borderWidth: 1.5,
+      fill: false,
+      tension: 0,
+    })
+  }
 
   const chartData = {
     labels: sorted.map((w) => w.date.slice(5)),
-    datasets: [
-      {
-        data: sorted.map((w) => w.value),
-        borderColor: '#6d28d9',
-        backgroundColor: 'rgba(109,40,217,0.08)',
-        fill: true,
-        tension: 0.35,
-        pointRadius: 3,
-        borderWidth: 2,
-      },
-    ],
+    datasets,
   }
 
   const options = {

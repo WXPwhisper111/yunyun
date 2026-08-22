@@ -1,8 +1,8 @@
-import { CalendarDays, UtensilsCrossed, UserRound } from 'lucide-react'
+import { BookOpen, CalendarDays, UserRound } from 'lucide-react'
 
 const TABS = [
   { id: 'today', label: '今日', Icon: CalendarDays },
-  { id: 'tools', label: '备粮', Icon: UtensilsCrossed },
+  { id: 'intel', label: '情报', Icon: BookOpen },
   { id: 'profile', label: '档案', Icon: UserRound },
 ]
 

@@ -4,6 +4,7 @@ import ShiftPicker from './ShiftPicker'
 import MealGuide from './MealGuide'
 import { HungerFab, HungerSheet } from './HungerFab'
 import CheckinSheet from './CheckinSheet'
+import MicroExerciseCard from './MicroExerciseCard'
 import { SHIFTS } from '../../data/shifts'
 
 export default function TodayTab({
@@ -28,6 +29,7 @@ export default function TodayTab({
         totalExp={data.totalExp}
         streak={data.streak}
         checkedIn={checkedInToday}
+        dailyLog={data.dailyLog}
         onCheckin={() => {
           if (!checkedInToday) setCheckinOpen(true)
         }}
@@ -43,6 +45,7 @@ export default function TodayTab({
         mealKey={mealKey}
         onToggleMeal={onToggleMeal}
       />
+      <MicroExerciseCard shiftId={shift.id} />
 
       {showFab && <HungerFab onClick={() => setHungerOpen(true)} />}
       <HungerSheet open={hungerOpen} onClose={() => setHungerOpen(false)} />
@@ -50,8 +53,8 @@ export default function TodayTab({
         open={checkinOpen}
         onClose={() => setCheckinOpen(false)}
         dayLabel={`Day ${data.streak + (checkedInToday ? 0 : 1)}`}
-        onConfirm={() => {
-          onCheckinConfirm()
+        onConfirm={(entry) => {
+          onCheckinConfirm(entry)
           setCheckinOpen(false)
         }}
       />
