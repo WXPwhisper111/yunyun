@@ -1,30 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CHECKIN_EXP, STORAGE_KEY, getLevel } from '../data/levels'
-import { mergeAppData, pullFromCloud, pushToCloud } from '../lib/sync'
+import { calculateStreak, localDate } from '../lib/date'
+import { mergeAppData, mergeLegacyAppData, reconcileWriteResult, sameData } from '../lib/mergeAppData'
 import { isCloudEnabled } from '../lib/supabase'
-
-const today = () => new Date().toISOString().slice(0, 10)
+import { getSyncMeta, pullFromCloud, pushToCloud, setSyncMeta } from '../lib/sync'
 
 /** @typedef {'staple'|'protein'|'veggie'|'extra'} FoodCategory */
 /** @typedef {{ id: string, name: string, category: FoodCategory, gi?: number }} CustomFood */
 /** @typedef {'ok'|'adjust'|'slip'} DietStatus */
 /** @typedef {{ status: DietStatus, items?: Record<string, boolean> }} DailyEntry */
-
 /** @typedef {{ height?: number, targetWeight?: number, startWeight?: number }} UserProfile */
-
-/** @typedef {{
- *   totalExp: number,
- *   records: string[],
- *   streak: number,
- *   weights: { date: string, value: number }[],
- *   waists: { date: string, value: number }[],
- *   profile: UserProfile,
- *   welcomed: boolean,
- *   lastShift: number,
- *   mealDone: Record<string, boolean>,
- *   customFoods: CustomFood[],
- *   dailyLog: Record<string, DailyEntry>,
- * }} AppData */
+/** @typedef {{ totalExp: number, records: string[], streak: number, weights: { date: string, value: number }[], waists: { date: string, value: number }[], profile: UserProfile, welcomed: boolean, lastShift: number, mealDone: Record<string, boolean>, customFoods: CustomFood[], deletedCustomFoodIds: string[], dailyLog: Record<string, DailyEntry> }} AppData */
 
 const defaultData = () => ({
   totalExp: 0,
@@ -37,222 +23,256 @@ const defaultData = () => ({
   lastShift: 0,
   mealDone: {},
   customFoods: [],
+  deletedCustomFoodIds: [],
   dailyLog: {},
 })
+
+function normalizeData(raw) {
+  const data = { ...defaultData(), ...raw }
+  const records = [...new Set(data.records || [])].sort()
+  return {
+    ...data,
+    records,
+    totalExp: Math.max(data.totalExp || 0, records.length * CHECKIN_EXP),
+    streak: calculateStreak(records),
+  }
+}
 
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return { ...defaultData(), ...JSON.parse(raw) }
+    if (raw) return normalizeData(JSON.parse(raw))
     const legacy = localStorage.getItem('yunyun_fatloss_v6') || localStorage.getItem('yunyun_fatloss_v5')
     if (legacy) {
-      const parsed = JSON.parse(legacy)
-      const migrated = { ...defaultData(), ...parsed, mealDone: parsed.mealDone || {} }
+      const migrated = normalizeData(JSON.parse(legacy))
       localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
       return migrated
     }
   } catch {
-    /* ignore */
+    // Cloud hydration can recover a damaged local copy.
   }
   return defaultData()
 }
 
 export function useAppData() {
   const [data, setData] = useState(load)
-  const [prevLv, setPrevLv] = useState(() => getLevel(load().totalExp).cur.lv)
-  const [syncState, setSyncState] = useState(
-    isCloudEnabled ? 'syncing' : 'local',
-  )
-  const pushTimer = useRef(null)
-  const hydrated = useRef(false)
+  const [syncState, setSyncState] = useState(isCloudEnabled ? 'syncing' : 'local')
+  const [isReady, setIsReady] = useState(!isCloudEnabled)
+  const [initialMeta] = useState(getSyncMeta)
+  const dataRef = useRef(data)
+  const baseRef = useRef(initialMeta.basePayload || null)
+  const revisionRef = useRef(initialMeta.revision ?? null)
+  const readyRef = useRef(!isCloudEnabled)
+  const activeRef = useRef(false)
+  const runningRef = useRef(false)
+  const refreshRef = useRef(false)
+  const timerRef = useRef(null)
+  const runSyncRef = useRef(null)
 
-  // 启动时从云端拉取并合并
+  const commitLocal = useCallback((next) => {
+    if (sameData(dataRef.current, next)) return
+    dataRef.current = next
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    setData(next)
+  }, [])
+
+  const saveBase = useCallback((payload, revision) => {
+    baseRef.current = payload
+    revisionRef.current = revision
+    setSyncMeta({ revision, basePayload: payload })
+  }, [])
+
+  const runSync = useCallback(async () => {
+    if (!isCloudEnabled || !readyRef.current || runningRef.current || !activeRef.current) return
+    runningRef.current = true
+    setSyncState('syncing')
+    let failed = false
+    try {
+      if (refreshRef.current) {
+        const remote = await pullFromCloud()
+        if (!activeRef.current) return
+        const merged = baseRef.current
+          ? mergeAppData(baseRef.current, dataRef.current, remote.payload)
+          : mergeLegacyAppData(dataRef.current, remote.payload)
+        saveBase(remote.payload, remote.revision)
+        commitLocal(normalizeData(merged))
+        refreshRef.current = false
+      }
+
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const current = dataRef.current
+        if (sameData(current, baseRef.current)) {
+          if (refreshRef.current) return
+          setSyncState('synced')
+          return
+        }
+
+        const base = baseRef.current || {}
+        const result = await pushToCloud(current, revisionRef.current)
+        if (!activeRef.current) return
+        const next = reconcileWriteResult(base, current, dataRef.current, result)
+        saveBase(next.base, next.revision)
+        if (!result.ok) commitLocal(normalizeData(next.local))
+      }
+      setSyncState('offline')
+    } catch {
+      failed = true
+      refreshRef.current = true
+      if (activeRef.current) setSyncState('offline')
+    } finally {
+      runningRef.current = false
+      if (!failed && activeRef.current && refreshRef.current) {
+        timerRef.current = setTimeout(() => runSyncRef.current?.(), 0)
+      }
+    }
+  }, [commitLocal, saveBase])
+
   useEffect(() => {
+    runSyncRef.current = runSync
+  }, [runSync])
+
+  const queueSync = useCallback((delay = 800) => {
+    if (!isCloudEnabled || !readyRef.current || !activeRef.current) return
+    if (timerRef.current) clearTimeout(timerRef.current)
+    if (!sameData(dataRef.current, baseRef.current) || refreshRef.current) {
+      setSyncState('syncing')
+      timerRef.current = setTimeout(runSync, delay)
+    }
+  }, [runSync])
+
+  useEffect(() => {
+    activeRef.current = true
     if (!isCloudEnabled) {
-      setSyncState('local')
-      hydrated.current = true
-      return
+      readyRef.current = true
+      return () => { activeRef.current = false }
     }
 
     let cancelled = false
     ;(async () => {
-      setSyncState('syncing')
-      const remote = await pullFromCloud()
-      if (cancelled) return
-
-      if (remote?.payload && Object.keys(remote.payload).length > 0) {
-        const local = load()
-        const merged = mergeAppData(local, remote.payload, remote.updatedAt)
-        setData(merged)
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
-        setSyncState('synced')
-      } else {
-        // 云端空：把本地推上去
-        const local = load()
-        await pushToCloud(local)
-        setSyncState('synced')
+      try {
+        const remote = await pullFromCloud()
+        if (cancelled) return
+        const merged = baseRef.current
+          ? mergeAppData(baseRef.current, dataRef.current, remote.payload)
+          : mergeLegacyAppData(dataRef.current, remote.payload)
+        saveBase(remote.payload, remote.revision)
+        commitLocal(normalizeData(merged))
+        setSyncState(sameData(dataRef.current, baseRef.current) ? 'synced' : 'syncing')
+      } catch {
+        if (cancelled) return
+        refreshRef.current = true
+        setSyncState('offline')
+      } finally {
+        if (!cancelled) {
+          readyRef.current = true
+          setIsReady(true)
+          if (!refreshRef.current) queueSync()
+        }
       }
-      hydrated.current = true
-    })().catch(() => {
-      if (!cancelled) setSyncState('offline')
-      hydrated.current = true
-    })
+    })()
 
+    const onResume = () => {
+      refreshRef.current = true
+      queueSync(0)
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') onResume()
+    }
+    window.addEventListener('online', onResume)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
+      activeRef.current = false
+      readyRef.current = false
+      if (timerRef.current) clearTimeout(timerRef.current)
+      window.removeEventListener('online', onResume)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [])
+  }, [commitLocal, queueSync, saveBase])
 
-  // 本地持久化 + 防抖上传
   useEffect(() => {
-    if (!hydrated.current) return
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+    if (isReady && isCloudEnabled) queueSync()
+  }, [data, isReady, queueSync])
 
-    if (!isCloudEnabled) return
+  const patch = useCallback((change) => {
+    const next = typeof change === 'function' ? change(dataRef.current) : { ...dataRef.current, ...change }
+    commitLocal(next)
+    queueSync()
+  }, [commitLocal, queueSync])
 
-    if (pushTimer.current) clearTimeout(pushTimer.current)
-    pushTimer.current = setTimeout(async () => {
-      setSyncState('syncing')
-      const ok = await pushToCloud(data)
-      setSyncState(ok ? 'synced' : 'offline')
-    }, 800)
-
-    return () => {
-      if (pushTimer.current) clearTimeout(pushTimer.current)
-    }
-  }, [data])
-
-  const level = useMemo(() => getLevel(data.totalExp), [data.totalExp])
-  const checkedInToday = data.records.includes(today())
-
-  const patch = useCallback((fn) => {
-    setData((d) => (typeof fn === 'function' ? fn(d) : { ...d, ...fn }))
-  }, [])
-
-  const setShift = useCallback((i) => {
-    patch({ lastShift: i })
-  }, [patch])
-
+  const setShift = useCallback((index) => patch({ lastShift: index }), [patch])
   const toggleMeal = useCallback((key) => {
-    patch((d) => {
-      const mealDone = { ...(d.mealDone || {}) }
-      if (mealDone[key]) delete mealDone[key]
-      else mealDone[key] = true
-      return { ...d, mealDone }
-    })
+    patch((current) => ({
+      ...current,
+      mealDone: { ...(current.mealDone || {}), [key]: !current.mealDone?.[key] },
+    }))
   }, [patch])
 
   const confirmCheckin = useCallback((entry) => {
-    const y = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
-    const d0 = today()
-    let leveledUp = null
-    patch((d) => {
-      if (d.records.includes(d0)) return d
-      const streak = d.records.includes(y) ? d.streak + 1 : 1
-      const totalExp = d.totalExp + CHECKIN_EXP
-      const dailyLog = { ...(d.dailyLog || {}) }
-      if (entry?.status) {
-        dailyLog[d0] = { status: entry.status, items: entry.items || {} }
-      }
-      const next = {
-        ...d,
-        streak,
-        totalExp,
-        records: [...d.records, d0],
-        dailyLog,
-      }
-      const nl = getLevel(totalExp).cur
-      if (nl.lv > prevLv) leveledUp = nl
-      return next
+    const date = localDate()
+    const current = dataRef.current
+    if (current.records.includes(date)) return null
+    const previousLevel = getLevel(current.totalExp).cur
+    const records = [...current.records, date].sort()
+    const totalExp = current.totalExp + CHECKIN_EXP
+    patch({
+      records,
+      totalExp,
+      streak: calculateStreak(records, date),
+      dailyLog: {
+        ...(current.dailyLog || {}),
+        [date]: { status: entry.status, items: entry.items || {} },
+      },
     })
-    if (leveledUp) setPrevLv(leveledUp.lv)
-    return leveledUp
-  }, [patch, prevLv])
+    const nextLevel = getLevel(totalExp).cur
+    return nextLevel.lv > previousLevel.lv ? nextLevel : null
+  }, [patch])
 
   const addCustomFood = useCallback((food) => {
-    const trimmed = food.name?.trim()
-    if (!trimmed) return false
-    patch((d) => ({
-      ...d,
-      customFoods: [
-        ...(d.customFoods || []),
-        {
-          id: crypto.randomUUID(),
-          name: trimmed,
-          category: food.category || 'staple',
-          gi: food.gi,
-        },
-      ],
+    const name = food.name?.trim()
+    if (!name) return false
+    patch((current) => ({
+      ...current,
+      customFoods: [...(current.customFoods || []), {
+        id: crypto.randomUUID(), name, category: food.category || 'staple', gi: food.gi,
+      }],
     }))
     return true
   }, [patch])
 
   const removeCustomFood = useCallback((id) => {
-    patch((d) => ({
-      ...d,
-      customFoods: (d.customFoods || []).filter((f) => f.id !== id),
+    patch((current) => ({
+      ...current,
+      customFoods: (current.customFoods || []).filter((food) => food.id !== id),
+      deletedCustomFoodIds: [...new Set([...(current.deletedCustomFoodIds || []), id])],
     }))
   }, [patch])
 
-  const addWeight = useCallback((value) => {
-    const v = parseFloat(value)
-    if (!v || v <= 0) return false
-    const d = today()
-    patch((data) => {
-      const weights = [...data.weights]
-      const idx = weights.findIndex((w) => w.date === d)
-      if (idx >= 0) weights[idx] = { date: d, value: v }
-      else weights.push({ date: d, value: v })
-      return { ...data, weights }
-    })
+  const addMeasurement = useCallback((field, value) => {
+    const number = Number(value)
+    if (!Number.isFinite(number) || number <= 0) return false
+    const date = localDate()
+    patch((current) => ({
+      ...current,
+      [field]: [...(current[field] || []).filter((item) => item.date !== date), { date, value: number }]
+        .sort((left, right) => left.date.localeCompare(right.date)),
+    }))
     return true
   }, [patch])
-
-  const addWaist = useCallback((value) => {
-    const v = parseFloat(value)
-    if (!v || v <= 0) return false
-    const d = today()
-    patch((data) => {
-      const waists = [...(data.waists || [])]
-      const idx = waists.findIndex((w) => w.date === d)
-      if (idx >= 0) waists[idx] = { date: d, value: v }
-      else waists.push({ date: d, value: v })
-      return { ...data, waists }
-    })
-    return true
-  }, [patch])
-
+  const addWeight = useCallback((value) => addMeasurement('weights', value), [addMeasurement])
+  const addWaist = useCallback((value) => addMeasurement('waists', value), [addMeasurement])
   const updateProfile = useCallback((profile) => {
-    patch((d) => ({
-      ...d,
-      profile: { ...(d.profile || {}), ...profile },
-    }))
+    patch((current) => ({ ...current, profile: { ...(current.profile || {}), ...profile } }))
   }, [patch])
 
-  const dismissWelcome = useCallback(() => {
-    patch({ welcomed: true })
-  }, [patch])
-
-  const mealKey = useCallback(
-    (shiftId, nodeId) => `${today()}_${shiftId}_${nodeId}`,
-    [],
-  )
+  const level = useMemo(() => getLevel(data.totalExp), [data.totalExp])
+  const checkedInToday = data.records.includes(localDate())
+  const mealKey = useCallback((shiftId, nodeId) => `${localDate()}_${shiftId}_${nodeId}`, [])
 
   return {
-    data,
-    level,
-    checkedInToday,
-    syncState,
-    setShift,
-    toggleMeal,
-    confirmCheckin,
-    addWeight,
-    addWaist,
-    updateProfile,
-    dismissWelcome,
-    addCustomFood,
-    removeCustomFood,
-    mealKey,
-    today: today(),
+    data, level, checkedInToday, syncState, isReady,
+    setShift, toggleMeal, confirmCheckin, addWeight, addWaist,
+    updateProfile, addCustomFood, removeCustomFood, mealKey,
+    today: localDate(),
   }
 }

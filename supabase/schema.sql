@@ -4,8 +4,11 @@
 create table if not exists app_state (
   id text primary key default 'yunyun',
   payload jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  revision bigint not null default 1
 );
+
+alter table app_state add column if not exists revision bigint not null default 1;
 
 alter table app_state enable row level security;
 

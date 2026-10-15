@@ -1,5 +1,7 @@
 /** @typedef {'ok' | 'adjust' | 'slip'} DietStatus */
 
+import { localDate, shiftDate } from './date'
+
 const STATUS_SCORE = { ok: 1, adjust: 0.5, slip: 0 }
 
 /**
@@ -7,13 +9,11 @@ const STATUS_SCORE = { ok: 1, adjust: 0.5, slip: 0 }
  * @param {string} [anchorDate] YYYY-MM-DD
  */
 export function calcWeeklyExecution(dailyLog, anchorDate) {
-  const anchor = anchorDate ? new Date(anchorDate + 'T12:00:00') : new Date()
+  const anchor = anchorDate || localDate()
   const days = []
 
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(anchor)
-    d.setDate(d.getDate() - i)
-    days.push(d.toISOString().slice(0, 10))
+    days.push(shiftDate(anchor, -i))
   }
 
   const logged = days.filter((d) => dailyLog?.[d]?.status)

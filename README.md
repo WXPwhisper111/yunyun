@@ -15,6 +15,8 @@ npm run dev
 3. Settings → API 复制 URL 和 `anon` key 到 `.env.local`
 4. Vercel 项目 Settings → Environment Variables 同样配置
 
+已有项目升级同步版本控制时，先在 Supabase SQL Editor 执行 `supabase/migrations/20261015_add_revision.sql`，再部署前端。
+
 打开网站即读写 `yunyun` 单用户数据，手机/电脑自动同步。
 
 ## 部署
